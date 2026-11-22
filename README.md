@@ -7,6 +7,7 @@
 `해당 커스텀 버전은 baekjoonHub 1.2.8 버전을 기준으로 만들어졌습니다.`
 
 원본 저장소: https://github.com/BaekjoonHub/BaekjoonHub
+
 커스텀 저장소: https://github.com/0AndWild/baekjoonhub_custom
 
 
