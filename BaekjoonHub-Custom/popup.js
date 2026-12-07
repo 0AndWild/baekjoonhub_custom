@@ -8,6 +8,35 @@ const RECOMMEND_CACHE_KEY = 'bjhRecommendCache';
 const RECOMMEND_REMOTE_SETTINGS_SUFFIX = 'extension/setting.json';
 const RECOMMEND_REMOTE_SETTINGS_LEGACY_SUFFIX = 'extension/setting';
 
+function parseBaekjoonHtml(html) {
+  // Rebuild only the markup used by recommendation selectors before giving it to Chrome.
+  const allowedTags = /^(?:a|div|select|option|optgroup|table|thead|tbody|tfoot|tr|td|th)$/;
+  const allowedAttributes = /^(?:id|class|href|name|data-value)$/;
+  const safeHtml = String(html).replace(
+    /<!--[\s\S]*?(?:-->|$)|<\/?[a-z][\w:-]*(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>|</gi,
+    (token) => {
+      if (token === '<') return '&lt;';
+      const tag = /^<(\/?)([\w:-]+)([\s\S]*)>$/.exec(token);
+      const name = tag?.[2].toLowerCase();
+      if (!allowedTags.test(name)) return '';
+      if (tag[1]) return `</${name}>`;
+
+      let attributes = '';
+      const attributePattern = /([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+      for (const [, key, doubleQuoted, singleQuoted, unquoted] of tag[3].matchAll(attributePattern)) {
+        const attribute = key.toLowerCase();
+        if (!allowedAttributes.test(attribute)) continue;
+        const value = (doubleQuoted ?? singleQuoted ?? unquoted ?? '').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+        attributes += ` ${attribute}="${value}"`;
+      }
+      return `<${name}${attributes}>`;
+    },
+  );
+  const template = document.createElement('template');
+  template.innerHTML = safeHtml;
+  return template.content;
+}
+
 const WEEKDAY_ORDER = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const WEEKDAY_LABELS = {
   sun: '일요일',
@@ -796,7 +825,7 @@ async function recommendProblems(options = {}) {
     }
 
     currentStep = '추천 문제 난이도 보강';
-    await hydrateRecommendationLevels(recommendations);
+    const tierWarning = await hydrateRecommendationLevels(recommendations);
 
     const payload = {
       dateKey: cacheDate,
@@ -820,7 +849,7 @@ async function recommendProblems(options = {}) {
       ? ` (미매칭: ${unresolved.join(', ')})`
       : '';
     setRecommendStatus(
-      `${dayLabel} 추천 ${recommendations.length}문제를 생성했습니다.${shortageMessage}${noCandidateTagMessage}${unresolvedMessage}`
+      `${dayLabel} 추천 ${recommendations.length}문제를 생성했습니다.${tierWarning}${shortageMessage}${noCandidateTagMessage}${unresolvedMessage}`
     );
   } catch (error) {
     const rawMessage = error?.message || String(error);
@@ -1026,7 +1055,7 @@ async function fetchBaekjoonProblemsetTagOptions() {
   }
 
   if (!html) return [];
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const doc = parseBaekjoonHtml(html);
 
   const options = [];
   const seen = new Set();
@@ -1341,7 +1370,7 @@ function isValidRecommendationCache(cache, dateKey, dayKey, configHash) {
   if (cache.dayKey !== dayKey) return false;
   if (cache.configHash !== configHash) return false;
   if (!Array.isArray(cache.items) || cache.items.length === 0) return false;
-  return true;
+  return cache.items.every(item => Number.isInteger(item?.level) && TIER_LABELS[item.level] === item.tierLabel);
 }
 
 async function fetchSolvedProblemIdsFromGitHub(hook, token) {
@@ -1386,7 +1415,7 @@ async function fetchBaekjoonTagMap() {
     }
 
     const html = await res.text();
-    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const doc = parseBaekjoonHtml(html);
     const anchors = Array.from(doc.querySelectorAll('a[href*="/problem/tag/"]'));
 
     const byExact = new Map();
@@ -1433,30 +1462,18 @@ async function fetchBaekjoonTagMap() {
 }
 
 async function fetchSolvedACTagMap() {
-  const res = await fetch('https://solved.ac/api/v3/tag/list?language=ko');
-  if (!res.ok) return null;
-
-  const json = await res.json();
-  const list = Array.isArray(json)
-    ? json
-    : (Array.isArray(json?.items) ? json.items : []);
+  const result = await chrome.runtime.sendMessage({ sender: 'popup', task: 'SolvedTags' });
+  if (result?.error) throw new Error(result.error);
+  if (!Array.isArray(result?.tags)) throw new Error('solved.ac 태그 목록을 확인할 수 없습니다.');
 
   const byExact = new Map();
   const tagList = [];
   const idSet = new Set();
 
-  list.forEach((item) => {
-    const id = Number(item?.bojTagId || item?.id || item?.tagId);
-    if (!Number.isInteger(id)) return;
-
-    let name = '';
-    if (Array.isArray(item?.displayNames)) {
-      const ko = item.displayNames.find((x) => x?.language === 'ko');
-      const first = item.displayNames.find((x) => !!x?.name);
-      name = ko?.name || first?.name || '';
-    }
-    if (!name) name = String(item?.displayName || item?.key || '').trim();
-    name = cleanTagName(name);
+  result.tags.forEach((item) => {
+    const id = item?.id;
+    if (!Number.isInteger(id) || id <= 0) return;
+    const name = cleanTagName(item.names?.ko || item.names?.en || item.key || '');
     if (!name) return;
 
     if (!idSet.has(id)) {
@@ -1661,7 +1678,7 @@ async function fillTagStateOnePage(state, settings, solvedProblemIds, maxPagePer
       problemId,
       title: item.title || problemId,
       level: null,
-      tierLabel: '난이도 확인',
+      tierLabel: '조회 실패',
       tagId: state.tag.id,
       tagName: state.tag.name,
     };
@@ -1712,32 +1729,26 @@ async function fillTagStateOnePage(state, settings, solvedProblemIds, maxPagePer
 }
 
 async function hydrateRecommendationLevels(items) {
-  if (!Array.isArray(items) || items.length === 0) return;
-  const ids = Array.from(new Set(items.map((item) => String(item.problemId)).filter((id) => /^\d+$/.test(id))));
-  if (!ids.length) return;
-
-  const lookup = await fetchSolvedAcProblemsByIds(ids);
-  if (!Array.isArray(lookup) || lookup.length === 0) return;
-
-  const byId = new Map();
-  lookup.forEach((problem) => {
-    if (!Number.isInteger(problem?.problemId)) return;
-    byId.set(String(problem.problemId), problem);
-  });
-
-  items.forEach((item) => {
-    const matched = byId.get(String(item.problemId));
-    if (!matched) return;
-
-    const level = Number(matched.level);
-    if (Number.isInteger(level) && level > 0) {
-      item.level = level;
-      item.tierLabel = TIER_LABELS[level] || `Level ${level}`;
+  let warning = '';
+  for (const item of items) {
+    try {
+      const problem = await chrome.runtime.sendMessage({
+        sender: 'popup', task: 'SolvedApiCall', problemId: item.problemId,
+      });
+      if (problem?.error) throw new Error(problem.error);
+      if (String(problem?.problemId) !== String(item.problemId) || !Number.isInteger(problem?.level) || !TIER_LABELS[problem.level]) {
+        throw new Error('solved.ac 응답에서 티어를 확인할 수 없습니다.');
+      }
+      item.level = problem.level;
+      item.tierLabel = TIER_LABELS[problem.level];
+      if (!item.title || item.title === String(item.problemId)) {
+        item.title = problem.titleKo || item.title;
+      }
+    } catch (error) {
+      warning = ` 티어 조회 실패: ${error.message}`;
     }
-    if (!item.title || item.title === String(item.problemId)) {
-      item.title = matched.titleKo || matched.title || item.title;
-    }
-  });
+  }
+  return warning;
 }
 
 function popRandomCandidate(state, selectedIdSet) {
@@ -1896,7 +1907,7 @@ async function fetchAndParseProblemsetPage(url) {
     }
   }
 
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const doc = parseBaekjoonHtml(html);
   const htmlLength = String(html || '').length;
   const hasProblemsetTable = !!doc.querySelector('table#problemset');
 
@@ -2046,27 +2057,6 @@ function sampleWithoutReplacement(arr, count) {
   }
 
   return sampled;
-}
-
-async function fetchSolvedAcProblemsByIds(problemIds) {
-  const chunks = [];
-  for (let i = 0; i < problemIds.length; i += 100) {
-    chunks.push(problemIds.slice(i, i + 100));
-  }
-
-  const result = [];
-  for (let i = 0; i < chunks.length; i += 1) {
-    const query = chunks[i].join('%2C');
-    const res = await fetch(`https://solved.ac/api/v3/problem/lookup?problemIds=${query}`);
-    if (!res.ok) continue;
-
-    const list = await res.json();
-    if (Array.isArray(list)) {
-      list.forEach((item) => result.push(item));
-    }
-  }
-
-  return result;
 }
 
 async function githubRepoRequest(url, token, method = 'GET', body = null, errorPrefix = 'GitHub 요청 실패') {
@@ -2325,3 +2315,48 @@ function escapeHtml(text) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
 }
+
+const solvedClientForm = document.getElementById('solved-client-form');
+const solvedClientStatus = document.getElementById('solved-client-status');
+const solvedClientDialog = document.getElementById('solved-client-dialog');
+document.getElementById('open-solved-client').addEventListener('click', async () => {
+  solvedClientForm.reset();
+  solvedClientStatus.textContent = '';
+  try {
+    const { solvedClient } = await chrome.storage.local.get('solvedClient');
+    if (solvedClient?.id) {
+      solvedClientForm.elements.clientId.value = solvedClient.id;
+      solvedClientStatus.textContent = '인증 정보가 저장되어 있습니다. 교체하려면 새 Secret을 입력하세요.';
+    }
+  } catch {
+    solvedClientStatus.textContent = '인증 정보를 불러오지 못했습니다.';
+  }
+  if (!solvedClientDialog.open) solvedClientDialog.showModal();
+});
+document.getElementById('close-solved-client').addEventListener('click', () => solvedClientDialog.close());
+solvedClientDialog.addEventListener('close', () => solvedClientForm.reset());
+solvedClientForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const id = solvedClientForm.elements.clientId.value.trim();
+  const secret = solvedClientForm.elements.clientSecret.value.trim();
+  if (!id || !secret) {
+    solvedClientStatus.textContent = 'Client ID와 Client Secret을 입력하세요.';
+    return;
+  }
+  try {
+    await chrome.storage.local.set({ solvedClient: { id, secret } });
+    solvedClientForm.elements.clientSecret.value = '';
+    solvedClientStatus.textContent = '저장했습니다.';
+  } catch {
+    solvedClientStatus.textContent = '인증 정보를 저장하지 못했습니다.';
+  }
+});
+document.getElementById('clear-solved-client').addEventListener('click', async () => {
+  try {
+    await chrome.storage.local.remove('solvedClient');
+    solvedClientForm.reset();
+    solvedClientStatus.textContent = '삭제했습니다.';
+  } catch {
+    solvedClientStatus.textContent = '인증 정보를 삭제하지 못했습니다.';
+  }
+});

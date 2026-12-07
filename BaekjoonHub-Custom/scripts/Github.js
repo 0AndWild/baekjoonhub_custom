@@ -107,13 +107,19 @@ async function createBlob(hook, token, content, path) {
  * @param {string} hook - the github repository
  * @param {string} token - the github token
  * @param {object} tree_items - the tree items
- * @param {string} refSHA - the root sha of the tree
+ * @param {string} refSHA - the parent commit SHA
  * @return {Promise} - the promise for the tree sha
  */
 async function createTree(hook, token, refSHA, tree_items) {
+  const commit = await fetchGithubJson(`https://api.github.com/repos/${hook}/git/commits/${refSHA}`, {
+    headers: { Authorization: `token ${token}`, Accept: 'application/vnd.github.v3+json' },
+  }, 'getBaseTree');
+  const baseTreeSHA = commit.tree?.sha;
+  if (!baseTreeSHA) throw new Error('getBaseTree: GitHub 응답에 기준 tree SHA가 없습니다.');
+
   return fetchGithubJson(`https://api.github.com/repos/${hook}/git/trees`, {
     method: 'POST',
-    body: JSON.stringify({ tree: tree_items, base_tree: refSHA }),
+    body: JSON.stringify({ tree: tree_items, base_tree: baseTreeSHA }),
     headers: { Authorization: `token ${token}`, Accept: 'application/vnd.github.v3+json', 'content-type': 'application/json' },
   }, 'createTree')
     .then((data) => data.sha);

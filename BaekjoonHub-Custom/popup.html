@@ -164,6 +164,22 @@
         <p id="repo_manage_status" class="repo-manage-status"></p>
       </div>
 
+      <div class="sixteen wide column">
+        <button type="button" id="open-solved-client" class="ui tiny button" aria-haspopup="dialog">solved.ac 티어 인증 설정</button>
+      </div>
+      <dialog id="solved-client-dialog" aria-labelledby="solved-client-title">
+        <h3 id="solved-client-title">solved.ac 티어 인증 설정</h3>
+        <form id="solved-client-form" class="ui form">
+          <p><a href="https://backstage.solved.ac/developer/apps" target="_blank" rel="noopener">solved.ac 개발자 콘솔</a>에서 발급한 개인 앱 정보를 이 브라우저에 저장합니다.</p>
+          <div class="field"><label for="solved-id">Client ID</label><input id="solved-id" name="clientId" required autocomplete="off"></div>
+          <div class="field"><label for="solved-secret">Client Secret</label><input id="solved-secret" name="clientSecret" type="password" required autocomplete="off"></div>
+          <button type="submit" class="ui mini button">저장</button>
+          <button type="button" id="clear-solved-client" class="ui mini button">삭제</button>
+          <button type="button" id="close-solved-client" class="ui mini button">닫기</button>
+          <p id="solved-client-status" role="status"></p>
+        </form>
+      </dialog>
+
       <!-- Generate Socials -->
       <div id="socials" class="sixteen wide column">
         <a title="BaekjoonHub GitHub" href="https://github.com/0AndWild/baekjoonhub_custom" target="_blank"><i class="ui black github icon"></i></a>

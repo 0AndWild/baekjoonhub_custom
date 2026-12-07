@@ -13,6 +13,19 @@
 
 ## Version Highlights
 
+### v1.2.5
+
+- solved.ac v4로 전환했습니다. 자동 커밋, 일괄 업로드, 문제 추천에서 실제 티어를 조회합니다. 티어를 읽지 못한 문제는 `Unrated`로 추정해 커밋하지 않습니다.
+- 일괄 업로드 시 현재 커밋의 tree SHA를 기준으로 GitHub 트리를 생성하도록 수정했습니다.
+- 추천 팝업에서 백준 HTML을 파싱하기 전에 필요한 태그와 속성만 남겨 인라인 이벤트로 인한 CSP 경고를 방지합니다.
+- GitHub 로그인 리다이렉트 URL과 토큰 오류 처리를 수정했습니다.
+
+팝업의 **solved.ac 티어 인증 설정**에서 [solved.ac 개발자 콘솔](https://backstage.solved.ac/developer/apps)의 Client ID와 Client Secret을 저장하세요. 인증 정보는 브라우저의 확장 로컬 저장소에 저장됩니다.
+
+업데이트할 때는 [릴리스](https://github.com/0AndWild/baekjoonhub_custom/releases)에서 배포 ZIP을 받아 기존 확장 폴더에 덮어쓴 뒤 `chrome://extensions`에서 확장을 새로고침하세요.
+
+### 이전 버전
+
 | Version | 주요 업데이트 | 포함 항목(요약) |
 |---|---|---|
 | `1.0.0` | 커스텀 업로드 구조/자동화 정비 | Base Directory 지정, 백준 분류+세부 티어 경로 세분화, 문제 디렉토리명 정규화, Java `Main.java` 고정 + `package` 자동 삽입, 백준 맞은 문제 전체 일괄 업로드 |

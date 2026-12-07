@@ -23,17 +23,18 @@ const localAuth = {
    * @param url The url containing the access code.
    */
   parseAccessCode(url) {
-    if (url.match(/\?error=(.+)/)) {
-      chrome.tabs.getCurrent(function (tab) {
-        chrome.tabs.remove(tab.id, function () {});
-      });
-    } else {
-      // eslint-disable-next-line
-      const accessCode = url.match(/\?code=([\w\/\-]+)/);
-      if (accessCode) {
-        this.requestToken(accessCode[1]);
-      }
+    const params = new URL(url).searchParams;
+    if (params.has('error')) {
+      this.fail(params.get('error'));
+      return;
     }
+    const code = params.get('code');
+    if (code) this.requestToken(code);
+  },
+
+  fail(reason) {
+    console.error('BaekjoonHub GitHub OAuth failed:', reason);
+    chrome.runtime.sendMessage({ closeWebPage: true, isSuccess: false });
   },
 
   /**
@@ -51,17 +52,17 @@ const localAuth = {
     const xhr = new XMLHttpRequest();
     xhr.addEventListener('readystatechange', function () {
       if (xhr.readyState === 4) {
-        if (xhr.status === 200) {
-          that.finish(xhr.responseText.match(/access_token=([^&]*)/)[1]);
+        const token = xhr.response?.access_token;
+        if (xhr.status === 200 && typeof token === 'string' && token) {
+          that.finish(token);
         } else {
-          chrome.runtime.sendMessage({
-            closeWebPage: true,
-            isSuccess: false,
-          });
+          that.fail(xhr.response?.error || `Token exchange HTTP ${xhr.status}`);
         }
       }
     });
     xhr.open('POST', this.ACCESS_TOKEN_URL, true);
+    xhr.responseType = 'json';
+    xhr.setRequestHeader('Accept', 'application/json');
     xhr.send(data);
   },
 

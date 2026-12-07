@@ -14,25 +14,20 @@
   - Readme 내용 : readme
 */
 async function findData(data) {
-  try {
-    if (isNull(data)) {
-      let table = findFromResultTable();
-      if (isEmpty(table)) return null;
-      table = filter(table, {
-        'resultCategory': RESULT_CATEGORY.RESULT_ACCEPTED,
-        'username': findUsername(),
-        'language': table[0]["language"]
-      })
-      data = selectBestSubmissionList(table)[0];
-    }
-    if (isNaN(Number(data.problemId)) || Number(data.problemId) < 1000) throw new Error(`정책상 대회 문제는 업로드 되지 않습니다. 대회 문제가 아니라고 판단된다면 이슈로 남겨주시길 바랍니다.\n문제 ID: ${data.problemId}`);
-    data = { ...data, ...await findProblemInfoAndSubmissionCode(data.problemId, data.submissionId) };
-    const detail = await makeDetailMessageAndReadme(preProcessEmptyObj(data));
-    return { ...data, ...detail }; // detail 만 반환해도 되나, 확장성을 위해 모든 데이터를 반환합니다.
-  } catch (error) {
-    console.error(error);
+  if (isNull(data)) {
+    let table = findFromResultTable();
+    if (isEmpty(table)) return null;
+    table = filter(table, {
+      'resultCategory': RESULT_CATEGORY.RESULT_ACCEPTED,
+      'username': findUsername(),
+      'language': table[0]["language"]
+    })
+    data = selectBestSubmissionList(table)[0];
   }
-  return null;
+  if (isNaN(Number(data.problemId)) || Number(data.problemId) < 1000) throw new Error(`정책상 대회 문제는 업로드 되지 않습니다. 대회 문제가 아니라고 판단된다면 이슈로 남겨주시길 바랍니다.\n문제 ID: ${data.problemId}`);
+  data = { ...data, ...await findProblemInfoAndSubmissionCode(data.problemId, data.submissionId) };
+  const detail = await makeDetailMessageAndReadme(preProcessEmptyObj(data));
+  return { ...data, ...detail }; // detail 만 반환해도 되나, 확장성을 위해 모든 데이터를 반환합니다.
 }
  
 /**
@@ -323,8 +318,12 @@ async function getSubmitCodeById(submissionId) {
 
 async function getSolvedACById(problemId) {
   let jsonData = await getSolvedACFromStats(problemId);
-  if (isNull(jsonData)) {
+  if (!jsonData || Number(jsonData.problemId) !== Number(problemId)
+      || !Number.isInteger(jsonData.level) || !Object.hasOwn(bj_level, jsonData.level)) {
     jsonData = await fetchSolvedACById(problemId);
+    if (!Number.isInteger(jsonData?.level) || !Object.hasOwn(bj_level, jsonData.level)) {
+      throw new Error(jsonData?.error || 'solved.ac 난이도를 확인할 수 없습니다.');
+    }
     updateSolvedACFromStats({ problemId, jsonData }); // not await
   }
   return jsonData;
@@ -350,13 +349,14 @@ async function findProblemInfoAndSubmissionCode(problemId, submissionId) {
     }
 
     const description = descriptionResult.status === 'fulfilled' ? descriptionResult.value : {};
-    const solvedJson = solvedResult.status === 'fulfilled' ? solvedResult.value : null;
+    if (solvedResult.status === 'rejected') throw solvedResult.reason;
+    const solvedJson = solvedResult.value;
 
     const problem_tags = Array.isArray(solvedJson?.tags)
-      ? solvedJson.tags.flatMap((tag) => tag.displayNames).filter((tag) => tag.language === 'ko').map((tag) => tag.name)
+      ? solvedJson.tags.map(tag => tag.displayNames?.find(name => name.language === 'ko')?.name || tag.key).filter(Boolean)
       : ['분류 없음'];
     const title = solvedJson?.titleKo || description?.title || `${problemId}`;
-    const level = bj_level[solvedJson?.level] || 'Unrated';
+    const level = bj_level[solvedJson.level];
     const problem_description = description?.problem_description || 'Empty';
     const problem_input = description?.problem_input || 'Empty';
     const problem_output = description?.problem_output || 'Empty';
@@ -368,20 +368,12 @@ async function findProblemInfoAndSubmissionCode(problemId, submissionId) {
 
 /**
  * 문제의 목록을 문제 번호로 한꺼번에 반환합니다.
- * (한번 조회 시 100개씩 나눠서 진행)
  * @param {Array} problemIds
  * @returns {Promise<Array>}
  */
 
 async function fetchProblemInfoByIds(problemIds) {
-  const dividedProblemIds = [];
-  for (let i = 0; i < problemIds.length; i += 100) {
-    dividedProblemIds.push(problemIds.slice(i, i + 100));
-  }
-  return asyncPool(1, dividedProblemIds, async (pids) => {
-    const result = await fetch(`https://solved.ac/api/v3/problem/lookup?problemIds=${pids.join('%2C')}`, { method: 'GET' });
-    return result.json();
-  }).then(results => results.flatMap(result => result));
+  return asyncPool(2, problemIds, getSolvedACById);
 }
 
 /**

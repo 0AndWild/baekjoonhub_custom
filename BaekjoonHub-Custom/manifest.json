@@ -3,7 +3,7 @@
   "name": "백준허브(BaekjoonHub)",
   "description": "Automatically integrate your BOJ submissions to GitHub",
   "homepage_url": "https://github.com/BaekjoonHub/BaekjoonHub",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "author": "flaxinger",
   "action": {
     "default_icon": "assets/thumbnail.png",
@@ -40,7 +40,6 @@
     "https://github.com/*",
     "https://api.github.com/*",
     "https://swexpertacademy.com/*",
-    "https://solved.ac/api/v3/*",
     "https://solved.ac/*",
     "https://level.goorm.io/*"
   ],

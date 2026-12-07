@@ -44,8 +44,14 @@ function startLoader() {
           stopLoader();
           console.log('풀이가 맞았습니다. 업로드를 시작합니다.');
           startUpload();
-          const bojData = await findData();
-          await beginUpload(bojData);
+          try {
+            const bojData = await findData();
+            if (!bojData) throw new Error('업로드할 제출 정보를 찾을 수 없습니다.');
+            await beginUpload(bojData);
+          } catch (error) {
+            markUploadFailedCSS();
+            Toast.raiseToast(error.message || '업로드 실패', 8000);
+          }
         }
       }
     }
